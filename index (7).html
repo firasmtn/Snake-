@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>لعبة الدودة</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--room:#e9e2d8;--ink:#2a2320;--lcd:#b4c48c;--px:#20261a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--room:#1b1716;--ink:#eee6dd;color-scheme:dark}}
+:root[data-theme="dark"]{--room:#1b1716;--ink:#eee6dd;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;overscroll-behavior:none;background:var(--room);color:var(--ink);font:700 15px system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+.phone{width:min(330px,94vw);margin:10px auto;padding:18px 18px 30px;background:var(--body,#8e2a39) linear-gradient(100deg,#0004,#fff2 45%,#0005);border-radius:34px 34px 70px 70px;box-shadow:0 12px 24px #0006;direction:ltr}
+.speaker{width:70px;height:8px;margin:0 auto 14px;border-radius:8px;background:repeating-linear-gradient(90deg,#2b0a10 0 6px,transparent 6px 11px)}
+.glass{background:#171313;padding:14px;border-radius:14px}
+.screen{background:var(--lcd);color:var(--px);padding:8px;border-radius:4px;font-family:monospace}
+#s{font-size:22px;letter-spacing:3px}
+.top{display:flex;justify-content:space-between;align-items:center;border-bottom:3px solid var(--px)}
+canvas{display:block;width:100%;margin-top:6px;border:3px solid var(--px);touch-action:none;image-rendering:pixelated}
+#msg{min-height:3em;margin:4px 0 0;text-align:center;direction:rtl}
+.pad{display:grid;grid-template-columns:repeat(3,76px);grid-auto-rows:66px;gap:6px;justify-content:center;margin-top:18px}
+button{font:700 24px system-ui,sans-serif;border:0;border-radius:18px;background:#e8e2da;color:#2a2320;box-shadow:0 3px 0 #3d0f18;touch-action:manipulation}
+button:active{transform:translateY(2px);box-shadow:none}
+button:focus-visible{outline:3px solid #ffd36b}
+#go{font-size:16px;border-radius:50%;background:#ffd36b}
+#gear,#opts{width:min(330px,94vw);margin:0 auto 10px}
+#gear{display:block;padding:10px;font-size:16px}
+#opts div{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+#opts span{flex:1}
+#opts button{width:40px;height:40px;border-radius:50%;border:2px solid var(--ink);box-shadow:none}
+#opts button[aria-pressed="true"]{outline:4px solid #d99a00}
+</style>
+</head>
+<body>
+<button id="gear" aria-expanded="false">⚙ الإعدادات</button>
+<div id="opts" hidden><div><span>المستوى</span><select id="lv" aria-label="المستوى"></select></div><div><span>المتاهة</span><select id="mz" aria-label="المتاهة"><option value="0">بدون</option><option value="1">صندوق</option><option value="2">نفق</option><option value="3">أعمدة</option></select></div><div><span>الأصوات</span><input id="snd" type="checkbox" aria-label="الأصوات"></div></div>
+<div class="phone">
+<div class="speaker"></div>
+<div class="glass"><div class="screen">
+<div class="top"><span id="s">0000</span><span>HI <span id="h">0000</span></span></div>
+<canvas id="c" width="88" height="64" aria-label="ساحة اللعب"></canvas>
+<p id="msg" role="status">اضغط «ابدأ»</p>
+</div></div>
+<div class="pad">
+<span></span><button data-d="0,-1" aria-label="أعلى">▲</button><span></span>
+<button data-d="-1,0" aria-label="يسار">◀</button><button id="go">ابدأ</button><button data-d="1,0" aria-label="يمين">▶</button>
+<span></span><button data-d="0,1" aria-label="أسفل">▼</button><span></span>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id),x=$("c").getContext("2d"),W=22,H=16,S=10,pad=n=>String(n).padStart(4,"0");
+let snake,dir,queue,food,score,timer=null,paused=false,best=0;
+try{best=+localStorage.getItem("best")||0}catch(e){}
+$("h").textContent=pad(best);
+function place(){do food=[Math.random()*W|0,Math.random()*H|0];while(walls.has(String(food))||snake.some(p=>p[0]===food[0]&&p[1]===food[1])||(bonus&&bonus[0]===food[0]&&bonus[1]===food[1]))}
+function reset(){snake=[[10,8],[9,8],[8,8]];bulges=[];bonus=null;eaten=0;dir=[1,0];moved=dir;grace=false;queue=[];score=0;$("s").textContent=pad(0);place();draw()}
+let walls=new Set(),maze=0,sound=true,audio;
+try{maze=+localStorage.getItem("maze")||0;sound=localStorage.getItem("sound")!=="0"}catch(e){}
+function unlock(){try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch(e){}}
+function beep(f,d){if(!sound||!audio)return;const o=audio.createOscillator(),g=audio.createGain();o.type="square";o.frequency.value=f;g.gain.value=.05;o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+d)}
+function build(){walls=new Set();const add=(a,b)=>walls.add(a+","+b);
+if(maze===1){for(let i=0;i<W;i++){add(i,0);add(i,H-1)}for(let j=0;j<H;j++){add(0,j);add(W-1,j)}}
+if(maze===2)for(let i=4;i<18;i++){add(i,4);add(i,11)}
+if(maze===3){for(let j=3;j<13;j++){add(4,j);add(17,j)}for(let i=8;i<14;i++){add(i,3);add(i,12)}}}
+let grace=false,moved,level=5,bonus=null,left=0,eaten=0,bulges=[];
+try{level=+localStorage.getItem("level")||5}catch(e){}
+function addScore(n){score+=n;$("s").textContent=pad(score);if(score>best){best=score;$("h").textContent=pad(best);try{localStorage.setItem("best",best)}catch(e){}}}
+function spawn(){do bonus=[Math.random()*W|0,Math.random()*H|0];while(walls.has(String(bonus))||(bonus[0]===food[0]&&bonus[1]===food[1])||snake.some(p=>p[0]===bonus[0]&&p[1]===bonus[1]));left=40}
+function draw(){x.clearRect(0,0,88,64);x.fillStyle=colors.snake;
+walls.forEach(k=>{const [a,b]=k.split(",");x.fillRect(a*4,b*4,4,4)});
+bulges=bulges.filter(q=>snake.some(p=>p[0]===q[0]&&p[1]===q[1]));
+snake.forEach(([a,b],i)=>{const X=a*4,Y=b*4,tail=i===snake.length-1;
+x.fillRect(X,Y,tail?2:3,tail?2:3);
+if(i){const dx=snake[i-1][0]-a,dy=snake[i-1][1]-b;
+if(Math.abs(dx)===1)x.fillRect(dx>0?X+3:X-1,Y,1,tail?2:3);if(Math.abs(dy)===1)x.fillRect(X,dy>0?Y+3:Y-1,tail?2:3,1)}
+if(i&&bulges.some(q=>q[0]===a&&q[1]===b)){x.fillRect(X-1,Y,5,3);x.fillRect(X,Y-1,3,5)}
+if(!tail){x.clearRect(X+1,Y+1,1,1);
+if(!i&&Math.abs(food[0]-a-dir[0])+Math.abs(food[1]-b-dir[1])===0)x.clearRect(X+1+dir[0],Y+1+dir[1],1,1)}});
+if(bonus){const U=bonus[0]*4,V=bonus[1]*4;x.fillRect(U,V,1,1);x.fillRect(U+3,V,1,1);x.fillRect(U,V+1,4,2);x.fillRect(U,V+3,1,1);x.fillRect(U+3,V+3,1,1)}
+const X=food[0]*4,Y=food[1]*4;[[1,0],[0,1],[2,1],[1,2]].forEach(p=>x.fillRect(X+p[0],Y+p[1],1,1))}
+function stop(){clearTimeout(timer);timer=null}
+function loop(k=1){timer=setTimeout(step,(260-level*22)*k)}
+function step(){
+if(queue.length)dir=queue.shift();
+const h=[(snake[0][0]+dir[0]+W)%W,(snake[0][1]+dir[1]+H)%H],got=bonus&&h[0]===bonus[0]&&h[1]===bonus[1],eat=h[0]===food[0]&&h[1]===food[1];
+const body=eat?snake:snake.slice(0,-1);
+if(walls.has(String(h))||body.some(p=>p[0]===h[0]&&p[1]===h[1])){
+if(!grace){grace=true;loop(.75);return}
+stop();beep(180,.35);snake=null;$("msg").textContent="انتهت اللعبة، اضغط «ابدأ»";$("go").textContent="ابدأ";return}
+grace=false;moved=dir;snake.unshift(h);
+if(eat){bulges.push(h);addScore(level);beep(880,.06);
+if(snake.length+walls.size>=W*H){stop();snake=null;$("msg").textContent="فزت!";return}
+place()}else snake.pop();
+if(got){beep(1320,.12);addScore(level*5+left);bonus=null}else if(bonus&&--left<=0)bonus=null;
+if(eat&&++eaten%5===0&&snake.length+walls.size<W*H-5)spawn();
+$("msg").textContent=bonus?"مخلوق! "+left:"";
+draw();loop()}
+function play(){unlock();if(!snake)reset();paused=false;$("msg").textContent="";$("go").textContent="إيقاف";stop();loop()}
+function pause(){if(!timer)return;stop();paused=true;$("msg").textContent="متوقفة";$("go").textContent="تابع"}
+function turn(a,b){
+if(!timer)play();
+const last=queue.length?queue[queue.length-1]:moved;
+if(queue.length<2&&a!==-last[0]&&b!==-last[1])queue.push([a,b])}
+$("go").onclick=()=>timer?pause():play();
+document.querySelectorAll("[data-d]").forEach(b=>b.onpointerdown=e=>{e.preventDefault();turn(...b.dataset.d.split(",").map(Number))});
+addEventListener("keydown",e=>{const d={"2":[0,-1],"8":[0,1],"4":[-1,0],"6":[1,0],ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key];if(d){e.preventDefault();turn(...d)}});
+let t;
+$("c").onpointerdown=e=>t=[e.clientX,e.clientY];
+$("c").onpointerup=e=>{if(!t)return;const a=e.clientX-t[0],b=e.clientY-t[1];if(Math.max(Math.abs(a),Math.abs(b))>20)Math.abs(a)>Math.abs(b)?turn(Math.sign(a),0):turn(0,Math.sign(b))};
+document.addEventListener("visibilitychange",()=>document.hidden&&pause());
+const sets={body:["لون الهاتف",["#8e2a39","#25466e","#2f5d46","#3a3a40","#b0587a"]],snake:["لون الدودة",["#20261a","#8c1c1c","#14357a","#5b1a72","#0d5c3a"]],lcd:["لون الشاشة",["#b4c48c","#d5d8c8","#9fd0cf","#e8c872","#e9b8c4"]]};
+const colors={body:"#8e2a39",snake:"#20261a",lcd:"#b4c48c"};
+try{Object.assign(colors,JSON.parse(localStorage.getItem("colors")))}catch(e){}
+function paint(){const r=document.documentElement.style;r.setProperty("--body",colors.body);r.setProperty("--lcd",colors.lcd);document.querySelectorAll("#opts button").forEach(b=>b.setAttribute("aria-pressed",colors[b.dataset.k]===b.dataset.c))}
+for(const k in sets){const row=document.createElement("div"),n=document.createElement("span");n.textContent=sets[k][0];row.append(n);
+sets[k][1].forEach((c,i)=>{const b=document.createElement("button");b.style.background=c;b.dataset.k=k;b.dataset.c=c;b.setAttribute("aria-label",sets[k][0]+" "+(i+1));b.onclick=()=>{colors[k]=c;paint();if(snake)draw();else reset();try{localStorage.setItem("colors",JSON.stringify(colors))}catch(e){}};row.append(b)});$("opts").append(row)}
+$("gear").onclick=()=>{const open=$("opts").hidden;$("opts").hidden=!open;$("gear").setAttribute("aria-expanded",open);if(open)pause()};
+for(let i=1;i<=9;i++)$("lv").add(new Option(i,i));
+$("lv").value=level;
+$("lv").onchange=()=>{level=+$("lv").value;try{localStorage.setItem("level",level)}catch(e){}stop();reset();$("go").textContent="ابدأ";$("msg").textContent="اضغط «ابدأ»"};
+$("mz").value=maze;$("snd").checked=sound;
+$("mz").onchange=()=>{maze=+$("mz").value;try{localStorage.setItem("maze",maze)}catch(e){}build();$("lv").onchange()};
+$("snd").onchange=()=>{sound=$("snd").checked;try{localStorage.setItem("sound",sound?"1":"0")}catch(e){}if(sound){unlock();beep(880,.06)}};
+build();paint();reset();
+const tg=window.Telegram&&Telegram.WebApp;
+if(tg&&tg.platform!=="unknown"){
+tg.ready();tg.expand();
+if(tg.isVersionAtLeast("7.7"))tg.disableVerticalSwipes();
+const theme=()=>document.documentElement.dataset.theme=tg.colorScheme;
+theme();tg.onEvent("themeChanged",theme);
+}
+</script>
+</body>
+</html>
